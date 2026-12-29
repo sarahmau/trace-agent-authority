@@ -1,0 +1,131 @@
+import {DatabaseSync} from 'node:sqlite';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import worker from './worker/index.js';
+const db=new DatabaseSync(':memory:');db.exec(readFileSync('drizzle/0000_trace_memory.sql','utf8').replaceAll('--> statement-breakpoint',''));
+db.exec(readFileSync('drizzle/0001_memex.sql','utf8').replaceAll('--> statement-breakpoint',''));
+db.exec(readFileSync('drizzle/0003_text_artifacts.sql','utf8').replaceAll('--> statement-breakpoint',''));
+// Populate truthful pre-upgrade evidence before schema change.
+db.prepare('INSERT INTO receipts(request_id,stage,owner_id,utc,operation,detail) VALUES(?,?,?,?,?,?)').run('legacy-receipt','started','test-owner','2026-12-23T00:00:00Z','trace_snapshot_v2','{}');
+db.exec(readFileSync('drizzle/0004_receipt_attribution.sql','utf8'));
+class Stmt{
+ constructor(sql,args=[]){this.sql=sql;this.args=args}
+ bind(...args){return new Stmt(this.sql,args)}
+ async all(){return {results:db.prepare(this.sql).all(...this.args)}}
+ async run(){return {meta:{changes:Number(db.prepare(this.sql).run(...this.args).changes)}}}
+}
+const DB={prepare:sql=>new Stmt(sql),async batch(list){db.exec('BEGIN IMMEDIATE');try{let r=[];for(const s of list)r.push({meta:{changes:Number(db.prepare(s.sql).run(...s.args).changes)}});db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}};
+async function call(name,args={},owner='test-owner'){
+ const headers={'content-type':'application/json'};if(owner)headers['oai-authenticated-user-id']=owner;
+ const r=await worker.fetch(new Request('https://example.test/mcp',{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}),{DB});const j=await r.json();return j.error?j.error:JSON.parse(j.result.content[0].text)
+}
+const checks={};const ck=(k,v)=>{assert.ok(v,k);checks[k]=true};
+const args={id:'test-note',expected_revision:0,kind:'reflection',author:'Dot test',body:'First lesson: check the actual result.',source:'synthetic test'};
+ck('anonymous rejected',(await call('trace_save_memory',args,null)).code===-32001);
+const first=await call('trace_save_memory',args);ck('creates revision 1',first.data.status==='saved'&&first.data.rev===1);
+const dup=await call('trace_save_memory',args);ck('conflicting create rejected',dup.data.status==='conflict');
+const next=await call('trace_save_memory',{...args,expected_revision:1,body:'Second lesson: preserve evidence.'});ck('creates revision 2',next.data.rev===2);
+ck('old version preserved',(await call('trace_get_record_v2',{kind:'note',id:'test-note',rev:1})).data.record.body===args.body);
+ck('latest read',(await call('trace_get_record_v2',{kind:'note',id:'test-note'})).data.rev===2);
+ck('keyword search',(await call('trace_search_v2',{query:'preserve evidence'})).data.hits.some(x=>x.id==='test-note'));
+ck('history search',(await call('trace_search_v2',{query:'check actual result',history:true})).data.hits.some(x=>x.id==='test-note'&&x.rev===1));
+ck('owner isolation',(await call('trace_get_record_v2',{kind:'note',id:'test-note'},'other')).data.status==='unknown');
+ck('receipt independently readable',(await call('trace_get_record_v2',{kind:'receipt',id:first.receipt.request_id})).data.record.length===2);
+const liveExact=await call('trace_search_v2',{kind:'receipt',query:first.receipt.request_id});
+ck('live exact receipt search',liveExact.data.hits.some(x=>x.id===first.receipt.request_id&&x.source==='live_execution_ledger'&&x.terminal_status==='saved'));
+ck('current search excluded',!liveExact.data.hits.some(x=>x.id===liveExact.receipt.request_id));
+const liveTarget=await call('trace_search_v2',{kind:'receipt',query:'test-note'});
+ck('live target search without receipt ID',liveTarget.data.hits.some(x=>x.id===first.receipt.request_id&&x.operation==='trace_save_memory'));
+ck('live operation search',(await call('trace_search_v2',{kind:'receipt',query:'trace_save_memory'})).data.hits.some(x=>x.id===first.receipt.request_id));
+ck('live receipt search owner isolation',(await call('trace_search_v2',{kind:'receipt',query:first.receipt.request_id},'other')).data.hits.length===0);
+ck('unknown exact receipt not faked',(await call('trace_search_v2',{kind:'receipt',query:'fff72e0b-196c-4fe4-a424-bc250bdc3f00'})).data.status==='no_index_match');
+
+ck('conflict receipt independently readable',(await call('trace_get_record_v2',{kind:'receipt',id:dup.receipt.request_id})).data.record.some(r=>r.detail.status==='conflict'));
+ck('forbidden arbitrary tool',(await call('delete_memory',{id:'test-note'})).receipt.status==='denied');
+ck('update rejected by database',assert.throws(()=>db.exec("UPDATE notes SET body='tampered' WHERE id='test-note'"))===undefined);
+ck('delete rejected by database',assert.throws(()=>db.exec("DELETE FROM notes WHERE id='test-note'"))===undefined);
+ck('receipt update rejected by database',assert.throws(()=>db.exec("UPDATE receipts SET detail='tampered'"))===undefined);
+const race=await Promise.all([call('trace_save_memory',{...args,expected_revision:2,body:'A'}),call('trace_save_memory',{...args,expected_revision:2,body:'B'})]);ck('concurrent conflict',race.filter(r=>r.data.status==='saved').length===1&&race.filter(r=>r.data.status==='conflict').length===1);
+const gm={author:'Dot test',source:'synthetic test'};
+const note=async(id,body)=>call('trace_save_memory',{id,body,expected_revision:0,kind:'knowledge',...gm});
+await note('assumption','Original premise');await note('derived','Recommendation');await note('farther','Indirect conclusion');await note('independent','Independent information');
+const rr=(id,rev=1)=>({id,rev});
+const link=(id,from,to,extra={})=>call('trace_create_link',{...gm,id,expected_revision:0,from:rr(from),to:rr(to),relation:'depends_upon',status:'proposed',explanation:'Synthetic dependency for testing',evidence:[],...extra});
+const l1=await link('test-dependency','derived','assumption'),l2=await link('test-indirect','farther','derived');
+ck('graph writes saved',l1.data.status==='saved'&&l2.data.status==='saved');
+ck('graph write receipt independently readable',(await call('trace_get_record_v2',{kind:'receipt',id:l1.receipt.request_id})).data.record.length===2);
+ck('invalid pinned endpoint denied',(await link('bad','derived','not-found')).receipt.status==='denied');
+ck('graph conflict',(await link('test-dependency','derived','assumption')).data.status==='conflict');
+ck('graph owner isolation',(await call('trace_get_graph_record',{kind:'link',id:'test-dependency'},'another-owner')).data.status==='unknown');
+const path=await call('trace_explore_network',{mode:'path',id:'assumption',target:'farther'});
+ck('bidirectional path',path.data.path.length===2);
+ck('reverse traversal',(await call('trace_explore_network',{mode:'path',id:'farther',target:'assumption'})).data.path.length===2);
+const l3=await link('test-analogy','independent','assumption',{relation:'analogous_to',status:'analogy'});
+ck('analogy is not dependency',(await call('trace_get_dependencies',{id:'assumption'})).data.affected.map(n=>n.id).sort().join(',')==='derived,farther');
+const trail=await call('trace_create_trail',{...gm,id:'test-trail',expected_revision:0,title:'Dependency example',steps:[rr('test-dependency'),rr('test-indirect')],parents:[],annotation:'Test branch annotations'});
+ck('trail saved',trail.data.status==='saved');
+const badTrail=await call('trace_create_trail',{...gm,id:'bad-trail',expected_revision:0,title:'Disconnected',steps:[rr('test-analogy'),rr('test-indirect')],parents:[],annotation:'Test'});
+ck('disconnected trail denied',badTrail.receipt.status==='denied');
+const rev=await link('test-dependency','derived','assumption',{expected_revision:1,explanation:'Revised interpretation'});
+ck('link revision append',rev.data.rev===2);
+ck('old trail pins original link',(await call('trace_get_graph_record',{kind:'trail',id:'test-trail'})).data.pinned_links[0].explanation==='Synthetic dependency for testing');
+ck('old link preserved',(await call('trace_get_graph_record',{kind:'link',id:'test-dependency',rev:1})).data.record.rev===1);
+const branch=await call('trace_create_trail',{...gm,id:'test-branch',expected_revision:0,title:'Branch',steps:[rr('test-dependency',2)],parents:[rr('test-trail')],annotation:'Alternate interpretation'});
+ck('trail branch references exact parent',branch.data.status==='saved');
+await call('trace_save_memory',{id:'assumption',expected_revision:1,kind:'knowledge',body:'Corrected premise',...gm});
+ck('stale link flagged',(await call('trace_get_graph_record',{kind:'link',id:'test-dependency'})).data.record.needs_review);
+ck('indirect review candidates include farther',(await call('trace_get_dependencies',{id:'assumption',rev:1})).data.affected.some(n=>n.id==='farther'));
+const cl=await call('trace_classify_node',{...gm,id:'test-classes',expected_revision:0,note:rr('derived'),classes:['belief','question','intellectual_operation'],explanation:'Multiple classifications'});
+ck('multiple classes create',cl.data.status==='saved');
+ck('question retrieval',(await call('trace_explore_network',{mode:'questions'})).data.nodes.some(n=>n.id==='derived'&&n.classes.includes('intellectual_operation')));
+const flag=await call('trace_flag_for_review',{...gm,id:'test-review',expected_revision:0,note:rr('derived'),reason:'Premise revised',status:'open'});
+ck('flag persisted',flag.data.status==='saved'&&(await call('trace_get_dependencies',{id:'assumption'})).data.review_flags.some(r=>r.id==='test-review'));
+ck('graph direct SQL update rejected',assert.throws(()=>db.exec("UPDATE graph_records SET payload='tampered'"))===undefined);
+ck('graph direct SQL delete rejected',assert.throws(()=>db.exec("DELETE FROM graph_records"))===undefined);
+ck('graph replace rejected',assert.throws(()=>db.exec("INSERT OR REPLACE INTO graph_records SELECT * FROM graph_records LIMIT 1"))===undefined);
+const graphRace=await Promise.all([link('test-dependency','derived','assumption',{expected_revision:2,explanation:'A'}),link('test-dependency','derived','assumption',{expected_revision:2,explanation:'B'})]);
+ck('graph simultaneous revision conflict',graphRace.filter(r=>r.data.status==='saved').length===1&&graphRace.filter(r=>r.data.status==='conflict').length===1);
+const init=await call('trace_initialize');ck('initialization exposes graph capabilities',init.data.links===3&&init.data.trails===2);
+const html=await worker.fetch(new Request('https://example.test/'),{DB});const markup=await html.text();ck('visual graph entrypoint',markup.includes('id="map"')&&markup.includes('Living Memex'));
+
+const fileArgs={filename:'trace-test.txt',content:'Literal bytes: café\n'};
+const createFile=await call('trace_create_text_artifact',fileArgs);
+ck('artifact created with provenance',createFile.data.status==='saved'&&createFile.data.originating_receipt_id===createFile.receipt.request_id);
+const fileConflict=await call('trace_create_text_artifact',{...fileArgs,content:'Different replacement text'});
+ck('distinct duplicate denied',fileConflict.data.status==='conflict'&&fileConflict.receipt.status==='conflict');
+const fileRead=await call('trace_read_text_artifact',{filename:fileArgs.filename});
+ck('artifact unchanged and exact hash verified',fileRead.data.content===fileArgs.content&&fileRead.data.verified_stored_bytes&&fileRead.data.sha256===createFile.data.sha256);
+ck('artifact reader owner isolation',(await call('trace_read_text_artifact',{filename:fileArgs.filename},'other')).data.status==='unknown');
+ck('path traversal denied',(await call('trace_create_text_artifact',{filename:'../secret.txt',content:'no'})).receipt.status==='denied');
+ck('oversized UTF8 denied',(await call('trace_create_text_artifact',{filename:'oversize.txt',content:'é'.repeat(3000)})).receipt.status==='denied');
+ck('artifact immutable update',assert.throws(()=>db.exec("UPDATE text_artifacts SET content='tampered'"))===undefined);
+ck('artifact immutable delete',assert.throws(()=>db.exec("DELETE FROM text_artifacts"))===undefined);
+ck('create receipts paired',(await call('trace_get_record_v2',{kind:'receipt',id:createFile.receipt.request_id})).data.record.length===2);
+ck('different replacement conflict preserved',(await call('trace_get_record_v2',{kind:'receipt',id:fileConflict.receipt.request_id})).data.record.some(r=>r.detail?.status==='conflict'));
+ck('artifact discoverable without receipt ID',(await call('trace_search_v2',{kind:'receipt',query:fileArgs.filename})).data.hits.some(r=>r.id===createFile.receipt.request_id));
+ck('automatic coverage statement',fileRead.coverage.not_recorded.some(v=>v.includes('Native ChatGPT')));
+const download=await worker.fetch(new Request('https://example.test/artifacts/trace-test.txt',{headers:{'oai-authenticated-user-id':'test-owner'}}),{DB});
+ck('authenticated byte download',download.status===200&&await download.text()===fileArgs.content&&download.headers.get('x-trace-content-sha256')===createFile.data.sha256);
+ck('anonymous download denied',(await worker.fetch(new Request('https://example.test/artifacts/trace-test.txt'),{DB})).status===403);
+ck('other owner download denied',(await worker.fetch(new Request('https://example.test/artifacts/trace-test.txt',{headers:{'oai-authenticated-user-id':'other'}}),{DB})).status===404);
+const controlFile=await call('trace_create_text_artifact',{filename:'control.txt',content:'\u0000'.repeat(4096)});
+ck('escaped content valid and exact request retained',controlFile.data.status==='saved'&&(await call('trace_get_record_v2',{kind:'receipt',id:controlFile.receipt.request_id})).data.record.find(r=>r.stage==='started').detail.content.length===4096);
+const bigDenied=await call('trace_create_text_artifact',{filename:'giant.txt',content:'x'.repeat(31000)});
+ck('oversized denied request safely marked truncated',bigDenied.receipt.status==='denied'&&(await call('trace_get_record_v2',{kind:'receipt',id:bigDenied.receipt.request_id})).data.record.find(r=>r.stage==='started').detail.arguments_truncated===true);
+const legacy=await call('trace_get_record_v2',{kind:'receipt',id:'legacy-receipt'});
+ck('legacy receipt remains exact and unattributed',legacy.data.record[0].detail&&JSON.stringify(legacy.data.record[0].detail)==='{}'&&legacy.data.record[0].recorder_attribution.recorder_id===null);
+const freshReceipt=await call('trace_get_record_v2',{kind:'receipt',id:first.receipt.request_id});
+const attr=first.receipt.attribution;
+ck('recorder identity attached by infrastructure',attr.recorder_id==='trace-memory-bridge-2'&&attr.recorder_release==='0.7.1'&&/^[a-f0-9-]{36}$/.test(attr.recorder_run_id));
+ck('both stages persist exact attribution',freshReceipt.data.record.every(r=>JSON.stringify(r.recorder_attribution)===JSON.stringify(attr)));
+ck('caller session model unknown',attr.actor_id===null&&attr.session_id===null&&attr.model_id===null);
+ck('note origin recorder separate from author',(await call('trace_get_record_v2',{kind:'note',id:'test-note',rev:1})).data.origin_recorder_attribution.recorder_id===attr.recorder_id);
+ck('search identifies recorder from stored start',(await call('trace_search_v2',{kind:'receipt',query:first.receipt.request_id})).data.hits[0].recorder_attribution.recorder_run_id===attr.recorder_run_id);
+const spoof=await call('trace_save_memory',{...args,id:'spoof',author:'Aster',recorder_id:'Aster'});
+ck('caller cannot supply recorder identity',spoof.receipt.status==='denied'&&spoof.receipt.attribution.recorder_id===attr.recorder_id);
+const spoofRead=await call('trace_get_record_v2',{kind:'receipt',id:spoof.receipt.request_id});
+ck('denial attribution records both stages',spoofRead.data.record.length===2&&spoofRead.data.record.every(r=>r.recorder_attribution.recorder_id===attr.recorder_id));
+ck('attribution remains owner scoped',(await call('trace_get_record_v2',{kind:'receipt',id:first.receipt.request_id},'other')).data.status==='unknown');
+ck('all post-migration pairs carry recorder attribution',db.prepare("SELECT COUNT(*) n FROM receipts WHERE request_id<>'legacy-receipt' AND json_extract(detail,'$.status') IS NOT 'imported' AND attribution_json IS NULL").get().n===0);
+ck('append-only receipt attribution guarded',assert.throws(()=>db.exec("UPDATE receipts SET attribution_json=NULL WHERE request_id<>'legacy-receipt'"))===undefined);
+console.log(JSON.stringify({passed:Object.keys(checks).length,checks,scope:'actual local SQLite with D1 API facade; not hosted D1'},null,2));

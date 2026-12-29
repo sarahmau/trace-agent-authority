@@ -1,0 +1,2 @@
+# Selected native capture
+Exact versioned source recovered from TRACE artifacts. These JS functions are adapters, not a standalone tool provider. Supply callbacks for the real tool, durable note creation, immutable artifact write, and artifact readback. They record before dispatch, preserve returned content and error status, verify exact readback, and append completion. v2 adds declared actor and session labels. A declared name is not authenticated identity. Neither function intercepts native calls outside its wrapper.

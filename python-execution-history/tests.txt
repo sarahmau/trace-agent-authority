@@ -1,0 +1,12 @@
+test_bad_session (__main__.History.test_bad_session) ... ok
+test_denial (__main__.History.test_denial) ... ok
+test_error (__main__.History.test_error) ... ok
+test_history (__main__.History.test_history) ... ok
+test_shared_owner (__main__.History.test_shared_owner) ... ok
+test_spoof (__main__.History.test_spoof) ... ok
+test_success (__main__.History.test_success) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.024s
+
+OK

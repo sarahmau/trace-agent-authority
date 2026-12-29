@@ -1,0 +1,63 @@
+--- original/broker.py
++++ lesson/broker.py
+@@ -20,14 +20,58 @@
+             db.execute(f"CREATE TRIGGER IF NOT EXISTS {t}_{op} BEFORE {op} ON {t} BEGIN SELECT RAISE(ABORT,'append-only'); END")
+     db.execute("CREATE TRIGGER IF NOT EXISTS events_no_replace BEFORE INSERT ON events WHEN EXISTS(SELECT 1 FROM events WHERE seq=NEW.seq OR (request_id=NEW.request_id AND stage=NEW.stage)) BEGIN SELECT RAISE(ABORT,'append-only duplicate'); END")
+     db.execute("CREATE TRIGGER IF NOT EXISTS sessions_no_replace BEFORE INSERT ON sessions WHEN EXISTS(SELECT 1 FROM sessions WHERE id=NEW.id) BEGIN SELECT RAISE(ABORT,'append-only duplicate'); END")
++    db.execute("""CREATE TABLE IF NOT EXISTS actors(
++        session TEXT PRIMARY KEY REFERENCES sessions(id),
++        actor TEXT NOT NULL CHECK(length(trim(actor)) > 0))""")
++    for op in ("UPDATE","DELETE"):
++        db.execute(f"CREATE TRIGGER IF NOT EXISTS actors_{op} BEFORE {op} ON actors BEGIN SELECT RAISE(ABORT,'append-only'); END")
++    db.execute("CREATE TRIGGER IF NOT EXISTS actors_once BEFORE INSERT ON actors WHEN EXISTS(SELECT 1 FROM actors WHERE session=NEW.session) BEGIN SELECT RAISE(ABORT,'duplicate actor'); END")
+     return db
+-def new_session(db,principal,basis):
+-    sid=str(uuid.uuid4());db.execute("INSERT INTO sessions VALUES(?,?,?,?)",(sid,principal,utc(),basis));return sid
++RECORDER_RUN = str(uuid.uuid4())
++
++def attribution(db, sid):
++    row = db.execute(
++        "SELECT principal, actor, identity_basis FROM sessions "
++        "JOIN actors ON actors.session = sessions.id WHERE sessions.id = ?",
++        (sid,),
++    ).fetchone()
++    if row is None:
++        raise ValueError("Unknown session")
++    owner, actor, basis = row
++    if not actor.strip() or not basis.strip():
++        raise ValueError("Missing actor or identity basis")
++    return {
++        "principal": owner,
++        "actor": actor,
++        "basis": basis,
++        "session": sid,
++        "recorder": "TRACE 008 Python broker",
++        "recorder_run": RECORDER_RUN,
++        "assurance": "host-assigned",
++    }
++
++def new_session(db, principal, basis, *, actor):
++    for label in (principal, basis, actor):
++        if not isinstance(label, str) or not label.strip():
++            raise ValueError("Missing session identity")
++    sid = str(uuid.uuid4())
++    db.execute("BEGIN IMMEDIATE")
++    try:
++        db.execute("INSERT INTO sessions VALUES(?,?,?,?)",
++                   (sid, principal, utc(), basis))
++        db.execute("INSERT INTO actors VALUES(?,?)", (sid, actor))
++        db.commit()
++    except BaseException:
++        db.rollback()
++        raise
++    return sid
++
+ def append(db,rid,sid,stage,payload):
+     db.execute("BEGIN IMMEDIATE")
+     try:
+         last=db.execute("SELECT seq,digest FROM events ORDER BY seq DESC LIMIT 1").fetchone()
+         seq,prev=(last["seq"]+1,last["digest"]) if last else (1,"0"*64)
++        payload = {**payload, "attribution": attribution(db, sid)}
+         data=[seq,rid,sid,stage,utc(),payload,prev]
+         digest=sha(js(data).encode())
+         db.execute("INSERT INTO events VALUES(?,?,?,?,?,?,?,?)",(*data[:5],js(payload),prev,digest));db.commit()
