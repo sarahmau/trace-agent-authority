@@ -1,0 +1,11 @@
+{
+  "name": "trace-openclaw-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local TRACE execution broker adapter for OpenClaw",
+  "openclaw": {"extensions": ["./index.js"]},
+  "dependencies": {"typebox": "1.4.13"},
+  "peerDependencies": {"openclaw": "2026.12.23"},
+  "scripts": {"test": "node --test test_adapter.js"}
+}
