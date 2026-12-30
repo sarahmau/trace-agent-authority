@@ -57,12 +57,14 @@ class Denied(Exception):
 
 
 class Runtime:
-    def __init__(self, state, public, actor):
-        if actor not in ("dot", "aster", "test-other"):
+    def __init__(self, state, public, actor, origin=None):
+        if actor not in ("dot", "aster", "test-other", "openclaw-pilot"):
             raise ValueError("host actor not registered")
         self.state, self.public = Path(state), Path(public)
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.actor, self.session = actor, str(uuid.uuid4())
+        # Optional host-supplied correlation; never comes from model JSON.
+        self.origin = origin
         self.run = str(uuid.uuid4())
         self.ingress = connect(self.state / "ingress.sqlite")
         self.ledger = connect(self.state / "ledger.sqlite")
@@ -98,7 +100,7 @@ class Runtime:
             body = canonical({"id": rid, "stage": stage, "utc": now(),
                               "actor": self.actor, "session": self.session,
                               "recorder_run": self.run, "assurance": "host-assigned",
-                              "detail": detail})
+                              "detail": detail, **({"origin": self.origin} if self.origin else {})})
             h = digest(canonical([seq, previous, body]).encode())
             self.ledger.execute("INSERT INTO events VALUES(?,?,?,?,?,?)",
                                 (seq, rid, stage, body, previous, h))
@@ -282,13 +284,30 @@ def main():
     parser.add_argument("--state", required=True)
     parser.add_argument("--public", required=True)
     parser.add_argument("--actor", required=True)
+    parser.add_argument("--origin-json", help="host-supplied OpenClaw correlation, not model identity")
     args = parser.parse_args()
     # The launcher, not the request JSON, supplies the identity and directories.
     os.umask(0o077)
     raw = sys.stdin.buffer.read(131073)
     if len(raw) > 131072:
         raise SystemExit("oversized envelope rejected before admission")
-    rt = Runtime(args.state, args.public, args.actor)
+    origin = None
+    if args.origin_json:
+        try:
+            origin = json.loads(args.origin_json)
+            keys = {"harness", "adapter_attempt_id", "agent_id_sha256",
+                    "run_id_sha256", "tool_call_id_sha256"}
+            import re
+            if (args.actor != "openclaw-pilot" or not isinstance(origin, dict)
+                    or set(origin) != keys or origin["harness"] != "openclaw"
+                    or str(uuid.UUID(origin["adapter_attempt_id"])) != origin["adapter_attempt_id"]
+                    or any(v is not None and (not isinstance(v, str)
+                               or re.fullmatch(r"[0-9a-f]{64}", v) is None)
+                           for k, v in origin.items() if k.endswith("_sha256"))):
+                raise ValueError("invalid host attribution")
+        except (ValueError, TypeError, AttributeError, KeyError):
+            raise SystemExit("invalid host attribution; no dispatch")
+    rt = Runtime(args.state, args.public, args.actor, origin)
     try:
         print(canonical(rt.batch(json.loads(raw))))
     except (ValueError, sqlite3.Error) as exc:
