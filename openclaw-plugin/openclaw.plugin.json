@@ -1,0 +1,68 @@
+{
+  "id": "trace-pilot",
+  "name": "TRACE Pilot",
+  "description": "Scoped public-file tools with mandatory TRACE receipts",
+  "version": "0.1.0",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "trace_read_public_file",
+      "trace_hash_public_file",
+      "trace_save_manifest",
+      "trace_find_history",
+      "trace_get_receipt"
+    ]
+  },
+  "toolMetadata": {
+    "trace_read_public_file": {
+      "optional": true
+    },
+    "trace_hash_public_file": {
+      "optional": true
+    },
+    "trace_save_manifest": {
+      "optional": true
+    },
+    "trace_find_history": {
+      "optional": true
+    },
+    "trace_get_receipt": {
+      "optional": true
+    }
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "pythonPath": {
+        "type": "string",
+        "minLength": 1
+      },
+      "dispatcherPath": {
+        "type": "string",
+        "minLength": 1
+      },
+      "publicDir": {
+        "type": "string",
+        "minLength": 1
+      },
+      "stateDir": {
+        "type": "string",
+        "minLength": 1
+      },
+      "agentId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "pythonPath",
+      "dispatcherPath",
+      "publicDir",
+      "stateDir",
+      "agentId"
+    ],
+    "additionalProperties": false
+  }
+}
