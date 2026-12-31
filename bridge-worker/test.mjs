@@ -8,6 +8,7 @@ db.exec(readFileSync('drizzle/0003_text_artifacts.sql','utf8').replaceAll('--> s
 // Populate truthful pre-upgrade evidence before schema change.
 db.prepare('INSERT INTO receipts(request_id,stage,owner_id,utc,operation,detail) VALUES(?,?,?,?,?,?)').run('legacy-receipt','started','test-owner','2026-12-23T00:00:00Z','trace_snapshot_v2','{}');
 db.exec(readFileSync('drizzle/0004_receipt_attribution.sql','utf8'));
+db.exec(readFileSync('drizzle/0005_question_states.sql','utf8').replaceAll('--> statement-breakpoint',''));
 class Stmt{
  constructor(sql,args=[]){this.sql=sql;this.args=args}
  bind(...args){return new Stmt(this.sql,args)}
@@ -116,7 +117,7 @@ const legacy=await call('trace_get_record_v2',{kind:'receipt',id:'legacy-receipt
 ck('legacy receipt remains exact and unattributed',legacy.data.record[0].detail&&JSON.stringify(legacy.data.record[0].detail)==='{}'&&legacy.data.record[0].recorder_attribution.recorder_id===null);
 const freshReceipt=await call('trace_get_record_v2',{kind:'receipt',id:first.receipt.request_id});
 const attr=first.receipt.attribution;
-ck('recorder identity attached by infrastructure',attr.recorder_id==='trace-memory-bridge-2'&&attr.recorder_release==='0.7.1'&&/^[a-f0-9-]{36}$/.test(attr.recorder_run_id));
+ck('recorder identity attached by infrastructure',attr.recorder_id==='trace-memory-bridge-2'&&attr.recorder_release==='0.8.0'&&/^[a-f0-9-]{36}$/.test(attr.recorder_run_id));
 ck('both stages persist exact attribution',freshReceipt.data.record.every(r=>JSON.stringify(r.recorder_attribution)===JSON.stringify(attr)));
 ck('caller session model unknown',attr.actor_id===null&&attr.session_id===null&&attr.model_id===null);
 ck('note origin recorder separate from author',(await call('trace_get_record_v2',{kind:'note',id:'test-note',rev:1})).data.origin_recorder_attribution.recorder_id===attr.recorder_id);
