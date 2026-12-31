@@ -20,7 +20,7 @@ function parsed(a){return JSON.stringify(a)}
 // A run ID identifies one loaded Worker module, not a ChatGPT conversation.
 let recorderRunId;
 function makeRecorderAttribution(){return Object.freeze({
- recorder_id:'trace-memory-bridge-2',recorder_run_id:recorderRunId??=(crypto.randomUUID()),recorder_release:'0.7.1',
+ recorder_id:'trace-memory-bridge-2',recorder_run_id:recorderRunId??=(crypto.randomUUID()),recorder_release:'0.8.0',
  principal_scope:'authenticated_owner',actor_id:null,session_id:null,model_id:null,
  assurance:'server_generated_recorder; platform_authenticated_owner; actor_session_model_unavailable'
 })}
@@ -36,6 +36,22 @@ const graphKinds=['link','trail','classification','review'];
 const refSchema=schema({id:str(100),rev:{type:'integer',minimum:1}},['id','rev']);
 const common={id:str(100),expected_revision:{type:'integer',minimum:0},author:str(100),source:str(1500)};
 const commonKeys=Object.keys(common);
+const questionStatuses=['open','partial','waiting','provisionally_resolved','reframed','reopened','deferred','abandoned','dismissed'];
+const questionTypes=['empirical','methodological','philosophical','commitment','other'];
+const blockerCueTypes={
+ insufficient_evidence:'new_evidence',
+ insufficient_technology:'new_capability',
+ inadequate_conceptual_framing:'alternative_framing',
+ missing_person_or_perspective:'new_perspective',
+ time:'time_review',
+ multiple_valid_answers:'competing_answer',
+ other:'manual_review'
+};
+const blockerCodes=Object.keys(blockerCueTypes),cueTypes=Object.values(blockerCueTypes);
+const qFilter={query:str(200),id:str(100),question_status:enumOf([...questionStatuses,'unstructured']),question_type:enumOf([...questionTypes,'unclassified']),blocker_code:enumOf(blockerCodes),cue_type:enumOf(cueTypes),limit:{type:'integer',minimum:1,maximum:100},after:str(100)};
+const qTextList={type:'array',items:str(600),maxItems:8};
+const qBlockerList={type:'array',items:schema({code:enumOf(blockerCodes),explanation:str(600)},['code','explanation']),maxItems:8};
+const qRefs={type:'array',items:refSchema,maxItems:12};
 const graphTool=(name,description,properties,required,write=false)=>({name,description,inputSchema:schema(properties,required),annotations:{readOnlyHint:!write,destructiveHint:false,idempotentHint:!write,openWorldHint:false}});
 const graphTools=[
  graphTool('trace_initialize','Describe the associative memory capabilities, record counts, and evidence boundaries.',{},[]),
@@ -43,16 +59,135 @@ const graphTools=[
  graphTool('trace_create_trail','Append a versioned trail with ordered pinned link references. Branch or merge by supplying parent trail revisions. Annotation records rejected alternatives and unknowns. No sharing beyond private owner.',{...common,title:str(150),steps:{type:'array',items:refSchema,minItems:1,maxItems:30},parents:{type:'array',items:refSchema,maxItems:5},annotation:str(4000)},[...commonKeys,'title','steps','parents','annotation'],true),
  graphTool('trace_classify_node','Append multiple classifications of an exact note, including intellectual_operation. Does not edit the note or grant authority.',{...common,note:refSchema,classes:{type:'array',items:enumOf(nodeTypes),minItems:1,maxItems:14},explanation:str(2000)},[...commonKeys,'note','classes','explanation'],true),
  graphTool('trace_get_graph_record','Retrieve an exact link, trail, classification or review revision; omitted rev retrieves latest. A trail includes its pinned link versions.',{kind:enumOf(graphKinds),id:str(100),rev:{type:'integer',minimum:1}},['kind','id']),
- graphTool('trace_explore_network','Explore local bidirectional links, a bounded network, or a shortest path; query filters labels, not semantic inference. Distinguishes withdrawn and stale edges. Use note read for full contents.',{id:str(100),target:str(100),depth:{type:'integer',minimum:0,maximum:5},query:str(200),relation:enumOf(relationTypes),mode:enumOf(['network','connections','path','contradictions','questions','trails'])},['mode']),
+ graphTool('trace_explore_network','Explore local bidirectional links, a bounded network, or a shortest path; query filters labels, not semantic inference. Distinguishes withdrawn and stale edges. Use note read for full contents.',{target:str(100),depth:{type:'integer',minimum:0,maximum:5},...qFilter,relation:enumOf(relationTypes),mode:enumOf(['network','connections','path','contradictions','questions','trails'])},['mode']),
  graphTool('trace_get_dependencies','Find claims linked by declared depends_upon relations to a specified note. Returns transitive potential review targets, not automatic falsification. Other edge types do not propagate.',{id:str(100),rev:{type:'integer',minimum:1}},['id']),
  graphTool('trace_flag_for_review','Append a versioned review flag, or mark it resolved, without rewriting a note. A flag is a review request not a verdict.',{...common,note:refSchema,reason:str(2500),status:enumOf(['open','resolved'])},[...commonKeys,'note','reason','status'],true)
 ];
 tools.push(...graphTools);
 const graphWrites=new Set(graphTools.filter(t=>!t.annotations.readOnlyHint).map(t=>t.name));
+const questionTools=[
+ graphTool('trace_append_question_state','Append an owner-scoped question-state snapshot. Initial state pins an exact origin note and wording; later revisions preserve it. Use expected_revision=0 to introduce a question; exact current revision to revise. Status is an authored judgment, not truth. Reframing changes formulation without rewriting the original.',{...common,original:schema({note:refSchema,wording:str(1200),wording_basis:enumOf(['verbatim_from_note','paraphrase'])},['note','wording','wording_basis']),formulation:str(1200),question_status:enumOf(questionStatuses),question_type:enumOf(questionTypes),reason:str(1500),decision_by_declared:str(100),known:qTextList,unknown:qTextList,obstacles:qBlockerList,candidate_answers:qTextList,reconsider_when:qTextList,evidence:qRefs,related:qRefs},[...commonKeys,'formulation','question_status','question_type','reason','known','unknown','obstacles','candidate_answers','reconsider_when','evidence','related'],true),
+ graphTool('trace_get_question_state','Retrieve the latest or exact prior question-state revision, including the immutable original and recorded state author/reason. Unknown means no matching structured state in this owner scope.',{id:str(100),rev:{type:'integer',minimum:1}},['id']),
+ graphTool('trace_list_questions','List structured questions and legacy question/prospective/future_research notes. Query matches keywords in full current note or state; filters support explicit status/type, blocker code and proposed cue type; use next_after cursor for next page. Unstructured candidates have no recorded lifecycle status.',qFilter,[]),
+ graphTool('trace_find_question_cues','Find up to 12 questions with explicit evidence/related references or graph links to a newly available exact note revision. Advisory only, no scheduling, no semantic proof, no writes or automatic reopening.',{incoming:refSchema,limit:{type:'integer',minimum:1,maximum:12}},['incoming'])
+];
+tools.push(...questionTools);
+const questionWrites=new Set(questionTools.filter(t=>!t.annotations.readOnlyHint).map(t=>t.name));
 const ident=x=>typeof x==='string'&&/^[a-z0-9][a-z0-9_-]{0,99}$/.test(x);
 const validRev=x=>Number.isSafeInteger(x)&&x>=1;
 const key=x=>x.id+'@'+x.rev;
 const latestOf=rows=>{const m=new Map();for(const r of rows){const k=(r.kind||'')+':'+r.id;if(!m.has(k)||m.get(k).rev<r.rev)m.set(k,r)}return [...m.values()]};
+const qRow=r=>({id:r.id,rev:r.rev,parent:r.parent,author_declared:r.author,source:r.source,utc:r.utc,request_id:r.request_id,...JSON.parse(r.payload),classification:'authored question state; not proof of truth or independently authenticated agent identity'});
+async function qCurrent(db,owner,id){
+ const r=(await db.prepare('SELECT * FROM question_states WHERE owner_id=? AND id=? ORDER BY rev DESC LIMIT 1').bind(owner,id).all()).results[0];return r?qRow(r):null;
+}
+async function qLatest(db,owner){
+ const rows=(await db.prepare('SELECT q.* FROM question_states q JOIN (SELECT id,MAX(rev) latest FROM question_states WHERE owner_id=? GROUP BY id) l ON q.id=l.id AND q.rev=l.latest WHERE q.owner_id=? ORDER BY q.id LIMIT 1001').bind(owner,owner).all()).results;
+ if(rows.length>1000)throw new Bad('question pilot capacity reached; no truncated list');
+ return rows.map(qRow);
+}
+function noteRefValid(x){return !!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===2&&ident(x.id)&&validRev(x.rev)}
+function qLookup(notes,x){if(!noteRefValid(x))throw new Bad('invalid pinned note reference');const r=notes.find(n=>key(n)===key(x));if(!r)throw new Bad('unknown pinned note reference in owner scope');return r}
+function qListRefs(notes,values){if(!Array.isArray(values)||values.length>12)throw new Bad('invalid question reference list');for(const x of values)qLookup(notes,x);if(new Set(values.map(key)).size!==values.length)throw new Bad('duplicate question reference')}
+function qValidateFilter(a){
+ if('query'in a&&(!validText(a.query,200)||!terms(a.query).length))throw new Bad('nonempty question search keywords required');
+ if('id'in a&&!ident(a.id)||'after'in a&&!ident(a.after))throw new Bad('invalid question ID or pagination cursor');
+ if('question_status'in a&&![...questionStatuses,'unstructured'].includes(a.question_status)||'question_type'in a&&![...questionTypes,'unclassified'].includes(a.question_type))throw new Bad('invalid question status or type');
+ if('blocker_code'in a&&!blockerCodes.includes(a.blocker_code)||'cue_type'in a&&!cueTypes.includes(a.cue_type))throw new Bad('invalid question blocker code or cue type');
+ if('limit'in a&&(!Number.isInteger(a.limit)||a.limit<1||a.limit>100))throw new Bad('invalid question page size');
+}
+function qSummary(n,c){
+ return {id:n.id,rev:n.rev,kind:n.record.kind,author_declared:n.record.author_declared??n.record.actor,utc:n.record.utc,classes:[...new Set([n.record.kind,...c.filter(r=>r.kind==='classification'&&key(r.note)===key(n)).flatMap(r=>r.classes)])],title:typeof n.record.body==='object'?(n.record.body.title??n.id):n.id};
+}
+function qReview(q,latestNotes){
+ if(!q)return {origin_note_has_later_revision:false,stale_evidence:[],stale_related:[]};
+ const revisions=new Map(latestNotes.map(n=>[n.id,n.rev]));
+ return {origin_note_has_later_revision:revisions.get(q.original.note.id)>q.original.note.rev,stale_evidence:q.evidence.filter(r=>revisions.get(r.id)>r.rev).map(r=>({...r,current_rev:revisions.get(r.id)})),stale_related:q.related.filter(r=>revisions.get(r.id)>r.rev).map(r=>({...r,current_rev:revisions.get(r.id)}))};
+}
+async function questionList(a,db,owner,latestNotes,current,links){
+ qValidateFilter(a);
+ const stateById=new Map((await qLatest(db,owner)).map(q=>[q.id,q]));
+ const nById=new Map(latestNotes.map(n=>[n.id,n]));
+ const nodes=latestNotes.map(n=>{
+  const summary=qSummary(n,current),q=stateById.get(n.id);
+  if(!q&&!summary.classes.some(c=>['question','prospective','future_research'].includes(c)))return null;
+  const info=qReview(q,latestNotes);
+  return {...summary,classes:q?[...new Set([...summary.classes,'question'])]:summary.classes,question_status:q?.question_status??'unstructured',question_type:q?.question_type??'unclassified',question_state_revision:q?.rev??null,formulation:q?.formulation??null,original:q?.original??null,last_reviewed_utc:q?.utc??null,structured:!!q,blocker_codes:[...new Set(q?.obstacles.map(o=>o.code)??[])],proposed_cue_types:[...new Set(q?.obstacles.map(o=>o.proposed_cue_type)??[])],needs_review:!!(info.stale_evidence.length||info.stale_related.length),...info};
+ }).filter(Boolean).filter(n=>(!a.id||n.id===a.id)&&(!a.question_status||n.question_status===a.question_status)&&(!a.question_type||n.question_type===a.question_type)&&(!a.blocker_code||n.blocker_codes.includes(a.blocker_code))&&(!a.cue_type||n.proposed_cue_types.includes(a.cue_type))&&(!a.query||terms(a.query).every(w=>terms(parsed({note:nById.get(n.id),state:stateById.get(n.id)??null})).includes(w))));
+ nodes.sort((x,y)=>x.id<y.id?-1:x.id>y.id?1:0);
+ const filtered=nodes.filter(n=>!a.after||n.id>a.after);
+ const limit=a.limit??50,page=filtered.slice(0,limit),ids=new Set(page.map(n=>n.id));
+ return {nodes:page,review_flags:current.filter(r=>r.kind==='review'&&r.status==='open'&&ids.has(r.note.id)),stale_links:links.filter(r=>r.needs_review&&(ids.has(r.from.id)||ids.has(r.to.id))),page:{limit,matched_total:nodes.length,returned:page.length,next_after:filtered.length>page.length?page.at(-1).id:null,ordering:'stable lexical note ID; current live projection, not a frozen snapshot'},meaning:'Unstructured legacy candidates are not asserted open questions. Structured statuses and explanations are author-submitted judgments, not adjudicated truth. A question can be provisionally resolved and revisited. No automatic recall or state changes.'};
+}
+async function questionRun(name,a,db,owner,receipt){
+ const tool=questionTools.find(t=>t.name===name);
+ check(a,Object.keys(tool.inputSchema.properties));if(tool.inputSchema.required.some(k=>!(k in a)))throw new Bad('missing required question fields');
+ if(name==='trace_list_questions')return graphRun('trace_explore_network',{...a,mode:'questions'},db,owner,receipt);
+ if(name==='trace_get_question_state'){
+  if(!ident(a.id)||('rev'in a&&!validRev(a.rev)))throw new Bad('invalid question read');
+  const latest=await qCurrent(db,owner,a.id);
+  if(!latest)return {status:'unknown',id:a.id};
+  const raw=a.rev?(await db.prepare('SELECT * FROM question_states WHERE owner_id=? AND id=? AND rev=?').bind(owner,a.id,a.rev).all()).results[0]:null;
+  const selected=a.rev?(raw?qRow(raw):null):latest;
+  if(!selected)return {status:'unknown',id:a.id,latest_revision:latest.rev};
+  const notes=(await readAll(db,owner)).filter(r=>r.kind==='note');
+  const origin=notes.find(n=>key(n)===key(selected.original.note));
+  return {status:'found',id:a.id,rev:selected.rev,latest_revision:latest.rev,record:selected,origin_note_available:!!origin,review:qReview(selected,latestOf(notes)),meaning:'Read exact prior state by revision. Original wording is pinned to the author-submitted note, not a claim about the original conversation.'};
+ }
+ const notes=(await readAll(db,owner)).filter(r=>r.kind==='note');
+ if(name==='trace_find_question_cues'){
+  const incoming=qLookup(notes,a.incoming);
+  if('limit'in a&&(!Number.isInteger(a.limit)||a.limit<1||a.limit>12))throw new Bad('invalid cue limit');
+  const rows=await graphRows(db,owner);if(rows.length>1000)throw new Bad('graph pilot capacity reached; no truncated cues');const current=latestOf(rows);
+  const links=current.filter(r=>r.kind==='link'&&r.status!=='withdrawn'&&(r.from.id===incoming.id||r.to.id===incoming.id));
+  const states=await qLatest(db,owner);const cues=[];
+  for(const q of states){
+   if(q.id===incoming.id)continue;
+   const evidence=q.evidence.filter(r=>r.id===incoming.id&&r.rev<incoming.rev),related=q.related.filter(r=>r.id===incoming.id&&r.rev<incoming.rev);
+   const matches=links.filter(l=>(l.from.id===q.id&&l.to.id===incoming.id&&l.to.rev<=incoming.rev)||(l.to.id===q.id&&l.from.id===incoming.id&&l.from.rev<=incoming.rev));
+   const reasons=[...(evidence.length?['newer_pinned_evidence']:[]),...(related.length?['newer_related_note']:[]),...(matches.length?['declared_graph_connection']:[])];
+   if(reasons.length)cues.push({question:{id:q.id,state_rev:q.rev,formulation:q.formulation,question_status:q.question_status,original:q.original},incoming:a.incoming,reason_codes:reasons,proposed_reminders:q.obstacles.map(o=>({blocker_code:o.code,explanation:o.explanation,cue_type:o.proposed_cue_type})),prior_evidence:evidence,prior_related:related,links:matches.map(l=>({id:l.id,rev:l.rev,relation:l.relation,status:l.status,from:l.from,to:l.to,exact_incoming_revision:(l.from.id===incoming.id?l.from.rev:l.to.rev)===incoming.rev})),advisory:true});
+  }
+  cues.sort((x,y)=>Number(y.reason_codes.includes('newer_pinned_evidence'))-Number(x.reason_codes.includes('newer_pinned_evidence'))||(x.question.id<y.question.id?-1:x.question.id>y.question.id?1:0));
+  const limit=a.limit??6;return {incoming:a.incoming,cues:cues.slice(0,limit),matched_total:cues.length,truncated:cues.length>limit,meaning:'Known owner-scoped links and newer explicitly pinned note references only. This is a candidate cue, not proof of relevance, truth, closure, or automatic prompting. No state writes.'};
+ }
+ if(!ident(a.id)||!Number.isSafeInteger(a.expected_revision)||a.expected_revision<0||!validText(a.author,100)||!validText(a.source,1500)||!validText(a.reason,1500)||!validText(a.formulation,1200)||!questionStatuses.includes(a.question_status)||!questionTypes.includes(a.question_type)||parsed(a).length>24000)throw new Bad('invalid question snapshot');
+ for(const k of ['known','unknown','candidate_answers','reconsider_when'])if(!Array.isArray(a[k])||a[k].length>8||!a[k].every(x=>validText(x,600)))throw new Bad('invalid question text list: '+k);
+ if(!Array.isArray(a.obstacles)||a.obstacles.length>8||a.obstacles.some(o=>!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).length!==2||!blockerCodes.includes(o.code)||!validText(o.explanation,600)))throw new Bad('invalid structured blockers; supply code and explanation');
+ const obstacles=a.obstacles.map(o=>({...o,proposed_cue_type:blockerCueTypes[o.code]}));
+ const dormant=['deferred','abandoned','dismissed'];
+ if('decision_by_declared'in a&&(!dormant.includes(a.question_status)||!validText(a.decision_by_declared,100)))throw new Bad('decision attribution belongs only to deferred, abandoned or dismissed states');
+ qListRefs(notes,a.evidence);qListRefs(notes,a.related);
+ const previous=await qCurrent(db,owner,a.id),expected=a.expected_revision,rev=expected+1,utc=new Date().toISOString();
+ const finishDetail=(detail)=>db.prepare("INSERT INTO receipts(request_id,stage,owner_id,utc,operation,detail,attribution_json) VALUES(?,'finished',?,?,?,?,?)").bind(receipt.request_id,owner,utc,name,parsed(detail),parsed(receipt.attribution));
+ const conflict={status:'conflict',id:a.id,expected_revision:expected};
+ if((previous?.rev??0)!==expected){await finishDetail(conflict).run();return {...conflict,receipt_id:receipt.request_id}}
+ let original;
+ if(!previous){
+  if(!a.original||typeof a.original!=='object'||Array.isArray(a.original)||Object.keys(a.original).length!==3||!['note','wording','wording_basis'].every(k=>k in a.original)||!validText(a.original.wording,1200)||!['verbatim_from_note','paraphrase'].includes(a.original.wording_basis))throw new Bad('new question requires original pinned note and wording');
+  const note=qLookup(notes,a.original.note);
+  if(note.id!==a.id)throw new Bad('question ID must match origin note ID');
+  const body=typeof note.record.body==='string'?note.record.body:parsed(note.record.body);
+  if(a.original.wording_basis==='verbatim_from_note'&&!body.includes(a.original.wording))throw new Bad('verbatim wording not found in pinned note');
+  if(a.formulation!==a.original.wording)throw new Bad('initial formulation must equal original wording');
+  if(['reopened','reframed'].includes(a.question_status))throw new Bad('new question cannot be reopened or reframed');
+  original={...a.original,note_author_declared:note.record.author_declared??note.record.actor??null,note_created_utc:note.record.utc??null,note_request_id:note.record.request_id??null};
+ }else{
+  if('original'in a)throw new Bad('original question is immutable; omit original on later revisions');
+  original=previous.original;
+  if(a.question_status==='reframed'?(a.formulation===previous.formulation):(a.formulation!==previous.formulation))throw new Bad('changed wording requires explicit reframed status and reason');
+  if(['provisionally_resolved','abandoned','dismissed'].includes(previous.question_status)&&![previous.question_status,'reopened','reframed'].includes(a.question_status))throw new Bad('reopen or reframe the prior inactive inquiry before changing its state');
+  if(a.question_status==='reopened'&&!['waiting','provisionally_resolved','reframed',...dormant].includes(previous.question_status))throw new Bad('reopened requires a previously waiting, provisionally resolved, reframed, deferred, abandoned or dismissed question');
+ }
+ if(a.question_status==='partial'&&(!a.known.length||!a.unknown.length))throw new Bad('partial understanding requires known and unknown statements');
+ if(a.question_status==='waiting'&&!a.obstacles.length)throw new Bad('waiting requires a named obstacle');
+ if(a.question_status==='provisionally_resolved'&&(!a.candidate_answers.length||!a.evidence.length))throw new Bad('provisional resolution requires candidate answer and pinned evidence');
+ const payload={original,formulation:a.formulation,question_status:a.question_status,question_type:a.question_type,reason:a.reason,decision_by_declared:dormant.includes(a.question_status)?a.decision_by_declared??a.author:null,known:a.known,unknown:a.unknown,obstacles,candidate_answers:a.candidate_answers,reconsider_when:a.reconsider_when,evidence:a.evidence,related:a.related};
+ const saved={status:'saved',id:a.id,rev,parent:expected||null,question_status:a.question_status};
+ const insert=db.prepare('INSERT INTO question_states(owner_id,id,rev,parent,author,source,utc,payload,request_id) SELECT ?,?,?,?,?,?,?,?,? WHERE ?=COALESCE((SELECT MAX(rev) FROM question_states WHERE owner_id=? AND id=?),0)').bind(owner,a.id,rev,expected||null,a.author,a.source,utc,parsed(payload),receipt.request_id,expected,owner,a.id);
+ const finish=db.prepare("INSERT INTO receipts(request_id,stage,owner_id,utc,operation,detail,attribution_json) SELECT ?,'finished',?,?,?,CASE WHEN EXISTS(SELECT 1 FROM question_states WHERE request_id=?) THEN ? ELSE ? END,?").bind(receipt.request_id,owner,utc,name,receipt.request_id,parsed(saved),parsed(conflict),parsed(receipt.attribution));
+ const results=await db.batch([insert,finish]);return {...(results[0].meta.changes===1?saved:conflict),receipt_id:receipt.request_id};
+}
 const graphRow=r=>({kind:r.kind,id:r.id,rev:r.rev,parent:r.parent,author_declared:r.author,utc:r.utc,request_id:r.request_id,...JSON.parse(r.payload),classification:'author-submitted intellectual record; not execution evidence'});
 async function graphRows(db,owner){return (await db.prepare('SELECT * FROM graph_records WHERE owner_id=? ORDER BY kind,id,rev LIMIT 1001').bind(owner).all()).results.map(graphRow)}
 async function graphRun(name,a,db,owner,receipt){
@@ -67,7 +202,7 @@ async function graphRun(name,a,db,owner,receipt){
  const stale=r=>r.kind==='link'&&(nrev.get(r.from.id)!==r.from.rev||nrev.get(r.to.id)!==r.to.rev||r.evidence.some(e=>nrev.get(e.id)!==e.rev));
  const edge=r=>({...r,needs_review:stale(r)});
  const links=current.filter(r=>r.kind==='link'&&r.status!=='withdrawn').map(edge);
- if(name==='trace_initialize')return {notes:latestNotes.length,note_revisions:notes.length,links:links.length,graph_revisions:rows.length,trails:current.filter(r=>r.kind==='trail').length,stale_links:links.filter(r=>r.needs_review).length,operations:graphTools.map(t=>t.name),node_types:nodeTypes,relation_types:relationTypes,limitations:'Owner-scoped private graph; declarations are not proof of truth or individual identity. Exact links, no embedding or automatic inference. Pilot limit 1000 note and graph revisions each.'};
+ if(name==='trace_initialize')return {question_lifecycle:{operations:questionTools.map(t=>t.name),states:questionStatuses,types:questionTypes,blocker_cue_types:blockerCueTypes,structured_questions:(await qLatest(db,owner)).length,originals_immutable:true,automatic_cues:false},notes:latestNotes.length,note_revisions:notes.length,links:links.length,graph_revisions:rows.length,trails:current.filter(r=>r.kind==='trail').length,stale_links:links.filter(r=>r.needs_review).length,operations:graphTools.map(t=>t.name),node_types:nodeTypes,relation_types:relationTypes,limitations:'Owner-scoped private graph; declarations are not proof of truth or individual identity. Exact links, no embedding or automatic inference. Pilot limit 1000 note and graph revisions each.'};
  if(graphWrites.has(name)){
   if(!ident(a.id)||!Number.isSafeInteger(a.expected_revision)||a.expected_revision<0||!validText(a.author,100)||!validText(a.source,1500))throw new Bad('invalid record fields');
   let kind,payload;const p={source:a.source};
@@ -106,9 +241,13 @@ async function graphRun(name,a,db,owner,receipt){
  }
  if(name==='trace_explore_network'){
   if(!['network','connections','path','contradictions','questions','trails'].includes(a.mode)||('depth'in a&&(!Number.isInteger(a.depth)||a.depth<0||a.depth>5))||('query'in a&&!validText(a.query,200))||('relation'in a&&!relationTypes.includes(a.relation)))throw new Bad('invalid exploration');
+  if(a.mode!=='questions'&&['question_status','question_type','blocker_code','cue_type','limit','after'].some(k=>k in a))throw new Bad('question filters require mode questions');
+  if(a.mode==='questions'){
+   if(['target','relation','depth'].some(k=>k in a))throw new Bad('question mode supports id, query, status, type and pagination; no graph traversal filters');
+   return questionList(a,db,owner,latestNotes,current,links);
+  }
   for(const id of ['id','target'])if(id in a&&(!ident(a[id])||!nrev.has(a[id])))throw new Bad('unknown node');
   const summaries=latestNotes.map(n=>({id:n.id,rev:n.rev,kind:n.record.kind,author_declared:n.record.author_declared??n.record.actor,utc:n.record.utc,classes:[...new Set([n.record.kind,...current.filter(c=>c.kind==='classification'&&key(c.note)===key(n)).flatMap(c=>c.classes)])],title:typeof n.record.body==='object'?(n.record.body.title??n.id):n.id}));
-  if(a.mode==='questions')return {nodes:summaries.filter(n=>n.classes.includes('question')||n.classes.includes('prospective')||n.classes.includes('future_research')),review_flags:current.filter(r=>r.kind==='review'&&r.status==='open'),stale_links:links.filter(r=>r.needs_review)};
   if(a.mode==='trails')return {trails:current.filter(r=>r.kind==='trail').map(({id,rev,title,author_declared,utc,steps,parents})=>({id,rev,title,author_declared,utc,steps,parents}))};
   const es=links.filter(e=>(!a.relation||e.relation===a.relation)&&(a.mode!=='contradictions'||['contradicts','counterexample'].includes(e.relation)));
   let matching;
@@ -135,7 +274,7 @@ const artifactTools=[
  {name:'trace_read_text_artifact',description:'Read exact content and original write receipt of a TRACE text artifact. No native filesystem access.',inputSchema:schema({filename:str(80)},['filename']),annotations:{readOnlyHint:true}}
 ];
 tools.push(...artifactTools);
-const coverage=Object.freeze({version:'1.1',recorded:'Authenticated tools/call requests admitted to this TRACE Memory Bridge 2 after start receipt commits, including artifact tools and denied tool arguments.',not_recorded:['Native ChatGPT web search, image generation, code execution or Library operations','Other providers or MCP servers unless separately instrumented','Requests rejected before the authenticated recording boundary','Direct human HTTP artifact downloads are not MCP tool receipts','Private model reasoning'],historical:'Imported snapshot records and migration receipts have narrower provenance; missing history is not proof an action did not happen.',attribution:'New receipts include server recorder service, release and module run ID; platform-authenticated owner scope only. Individual assistant, model and conversation remain unknown. Historical rows have no added attribution.',input_limit:'Older starts may be truncated at 20000 JSON characters. New starts preserve JSON up to 30000 characters, otherwise record digest, byte length and an explicit truncation marker. Valid bounded artifacts fit.',unknown:'Started without terminal means unknown or in flight, not automatically failure.',artifact_storage:'Immutable UTF-8 text stored in the owner-scoped database; not native filesystem or ChatGPT Library.'});
+const coverage=Object.freeze({version:'1.1',recorded:'Authenticated tools/call requests admitted to this TRACE Memory Bridge 2 after start receipt commits, including artifact and question-state tools and denied tool arguments.',not_recorded:['Native ChatGPT web search, image generation, code execution or Library operations','Other providers or MCP servers unless separately instrumented','Requests rejected before the authenticated recording boundary','Direct human HTTP artifact downloads are not MCP tool receipts','Private model reasoning'],historical:'Imported snapshot records and migration receipts have narrower provenance; missing history is not proof an action did not happen.',attribution:'New receipts include server recorder service, release and module run ID; platform-authenticated owner scope only. Individual assistant, model and conversation remain unknown. Historical rows have no added attribution.',input_limit:'Older starts may be truncated at 20000 JSON characters. New starts preserve JSON up to 30000 characters, otherwise record digest, byte length and an explicit truncation marker. Valid bounded artifacts fit.',unknown:'Started without terminal means unknown or in flight, not automatically failure.',artifact_storage:'Immutable UTF-8 text stored in the owner-scoped database; not native filesystem or ChatGPT Library.'});
 const textHash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
 const filenameOK=v=>typeof v==='string'&&v.length<=80&&/^[A-Za-z0-9][A-Za-z0-9_-]*[.]txt$/.test(v);
 async function artifactRun(name,a,db,owner,receipt){
@@ -160,6 +299,7 @@ async function artifactRun(name,a,db,owner,receipt){
 async function run(name,a,db,owner,receipt){
  if(artifactTools.some(t=>t.name===name))return artifactRun(name,a,db,owner,receipt);
  if(graphTools.some(t=>t.name===name))return graphRun(name,a,db,owner,receipt);
+ if(questionTools.some(t=>t.name===name))return questionRun(name,a,db,owner,receipt);
  if(name==='trace_snapshot_v2'){check(a,[]);const records=await readAll(db,owner);const graph=(await graphRows(db,owner));return {living_memex:{graph_revisions:graph.length,seeded_records:graph.filter(r=>r.rev===1).map(r=>({kind:r.kind,id:r.id,rev:r.rev,request_id:r.request_id})),link_count:latestOf(graph).filter(r=>r.kind==='link'&&r.status!=='withdrawn').length,trail_count:latestOf(graph).filter(r=>r.kind==='trail').length},scope:snapshot.scope,original_records:snapshot.records.length,new_revisions:records.length-snapshot.records.length,write_access:true,authorship:'owner identity from platform; agent author label is self-declared',durability:'D1 database for new memories and tool-call receipts; original snapshot static'}}
  if(name==='trace_search_v2'){
   check(a,['query','history','kind']);if(!validText(a.query,200)||('history' in a&&typeof a.history!=='boolean')||('kind'in a&&!['note','receipt'].includes(a.kind)))throw new Bad('invalid search');
@@ -236,7 +376,10 @@ async function read(historical){try{const args={kind:'note',id:el('mid').value};
 el('read').onclick=()=>read(false);el('historical').onclick=()=>read(true);
 el('editor').onsubmit=async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;try{const result=await call('trace_save_memory',{id:el('mid').value,expected_revision:Number(el('rev').value),kind:el('kind').value,author:el('author').value,body:el('body').value,source:el('source').value});show(result);if(result.data.status==='saved')el('rev').value=result.data.rev;}catch(e){show({error:e.message})}finally{button.disabled=false}};
 </script><section id="memex"><h2>Living Memex <small>005</small></h2><p>Follow a connection instead of retracing the conversation. Each edge has its own author, evidence, and history. Select any memory or link to inspect it.</p>
-<label>Search memories<input id="gquery" placeholder="calendar, evaluator, tradition"></label>
+<label>Search memories and questions<input id="gquery" placeholder="calendar, evaluator, tradition"></label>
+<label>Question status<select id="qstatus"><option value="">All states</option><option value="open">Open</option><option value="partial">Partially understood</option><option value="waiting">Waiting</option><option value="provisionally_resolved">Provisionally resolved</option><option value="reframed">Reframed</option><option value="reopened">Reopened</option><option value="deferred">Deferred</option><option value="abandoned">Abandoned</option><option value="dismissed">Dismissed</option><option value="unstructured">Legacy / unstructured</option></select></label>
+<label>Question type<select id="qtype"><option value="">All types</option><option value="empirical">Empirical</option><option value="methodological">Methodological</option><option value="philosophical">Philosophical</option><option value="commitment">Commitment</option><option value="other">Other</option><option value="unclassified">Legacy / unclassified</option></select></label>
+<label>What prevents an answer?<select id="qblocker"><option value="">All or no blockers</option><option value="insufficient_evidence">Insufficient evidence</option><option value="insufficient_technology">Insufficient technology or capability</option><option value="inadequate_conceptual_framing">Conceptual framing</option><option value="missing_person_or_perspective">Missing person or perspective</option><option value="time">Time</option><option value="multiple_valid_answers">Multiple valid answers</option><option value="other">Other</option></select></label>
 <div class="buttons"><button id="gsearch">Search + connections</button> <button id="gall">Whole network</button> <button id="gtrails">Trails</button> <button id="gquestions">Questions &amp; reviews</button></div>
 <p id="gstatus" aria-live="polite"></p><div class="map-shell"><svg id="map" role="img" aria-label="Interactive associative memory map" viewBox="0 0 760 580"></svg></div>
 <div id="nodes"></div><div id="links"></div><div id="detail" aria-live="polite"></div>
@@ -259,7 +402,9 @@ for(const r of nodes){const [cx,cy]=positions.get(r.id);const group=sEl('g',{tab
 g('gsearch').onclick=()=>guard(()=>graph({mode:'network',query:g('gquery').value,depth:1}));
 g('gall').onclick=()=>guard(()=>graph({mode:'network'}));
 g('gtrails').onclick=()=>guard(async()=>{const x=await call('trace_explore_network',{mode:'trails'});showDetail('Intellectual trails',x);for(const t of x.data.trails||[])button(g('detail'),t.title,()=>inspectGraph('trail',t.id,t.rev))});
-g('gquestions').onclick=()=>guard(async()=>{const x=await call('trace_explore_network',{mode:'questions'});showDetail('Questions and review candidates',x);for(const n of x.data.nodes||[])button(g('detail'),n.id,()=>inspectNote(n.id,n.rev))});
+async function inspectQuestion(id,rev){const args={id};if(rev)args.rev=rev;const x=await call('trace_get_question_state',args);const r=x.data.record;showDetail('Question: '+id,x);if(!r)return;button(g('detail'),'Original note @'+r.original.note.rev,()=>inspectNote(r.original.note.id,r.original.note.rev));if(r.rev>1)button(g('detail'),'Previous state',()=>inspectQuestion(id,r.rev-1));if(r.rev<x.data.latest_revision)button(g('detail'),'Next state',()=>inspectQuestion(id,r.rev+1));button(g('detail'),'Latest state',()=>inspectQuestion(id));button(g('detail'),'Originating write receipt',async()=>showDetail('Write receipt',await call('trace_get_record_v2',{kind:'receipt',id:r.request_id})))}
+async function showQuestions(f,after){const args={...f,mode:'questions',limit:30};if(after)args.after=after;const x=await call('trace_explore_network',args);showDetail('Questions and review candidates',x);const d=g('detail');for(const n of x.data.nodes||[]){button(d,(n.formulation||n.id)+' ('+n.question_status+')',()=>n.structured?inspectQuestion(n.id):inspectNote(n.id,n.rev))}if(x.data.page?.next_after)button(d,'Next questions',()=>showQuestions(f,x.data.page.next_after));}
+g('gquestions').onclick=()=>guard(()=>{const f={},query=g('gquery').value.trim(),status=g('qstatus').value,type=g('qtype').value,blocker=g('qblocker').value;if(query)f.query=query;if(status)f.question_status=status;if(type)f.question_type=type;if(blocker)f.blocker_code=blocker;return showQuestions(f)});
 guard(()=>graph({mode:'network'}));
 </script>
 </main></html>`;
@@ -285,7 +430,7 @@ export default {async fetch(req,env){
  if(origin&&origin!==url.origin)return err(null,-32001,'Cross-origin request denied');
  let x;try{x=await req.json()}catch{return err(null,-32700,'Invalid JSON')}
  if(!x||x.jsonrpc!=='2.0'||typeof x.method!=='string')return err(x?.id??null,-32600,'Invalid request');
- if(x.method==='server/discover')return rpc(x.id,{supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'TRACE Memory Bridge 2',version:'0.7.1'}});
+ if(x.method==='server/discover')return rpc(x.id,{supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'TRACE Memory Bridge 2',version:'0.8.0'}});
  if(x.method==='tools/list')return rpc(x.id,{tools});
  if(x.method!=='tools/call')return err(x.id,-32601,'Method not found');
  const owner=identity(req);if(!owner)return err(x.id,-32001,'Authenticated account required');
@@ -296,7 +441,7 @@ export default {async fetch(req,env){
  catch{return content(x.id,{...receipt,status:'unrecorded',durability:'unavailable'},{status:'not_dispatched',error:'receipt storage unavailable'},true)}
  try{
   const data=await run(name,args,env.DB,owner,receipt);
-  if(name!=='trace_save_memory'&&name!=='trace_create_text_artifact'&&!graphWrites.has(name))await env.DB.prepare("INSERT INTO receipts(request_id,stage,owner_id,utc,operation,detail,attribution_json) VALUES(?,'finished',?,?,?,?,?)").bind(receipt.request_id,owner,new Date().toISOString(),name,parsed({status:'returned',result:data}),parsed(receipt.attribution)).run();
+  if(name!=='trace_save_memory'&&name!=='trace_create_text_artifact'&&!graphWrites.has(name)&&!questionWrites.has(name))await env.DB.prepare("INSERT INTO receipts(request_id,stage,owner_id,utc,operation,detail,attribution_json) VALUES(?,'finished',?,?,?,?,?)").bind(receipt.request_id,owner,new Date().toISOString(),name,parsed({status:'returned',result:data}),parsed(receipt.attribution)).run();
   return content(x.id,{...receipt,status:data.status==='conflict'?'conflict':'returned'},data,data.status==='conflict');
  }catch(e){
   const msg=e instanceof Bad?e.message:'operation or terminal receipt failed; outcome may be unknown';
