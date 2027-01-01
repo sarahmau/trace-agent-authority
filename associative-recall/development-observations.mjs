@@ -1,0 +1,26 @@
+import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {selectTerms as before} from './recall-initial.mjs';
+import {selectTerms as after} from './recall.mjs';
+import {ObservationLog as InitialLedger} from './self-observation-initial.mjs';
+import {ObservationLog} from './self-observation.mjs';
+const sha=name=>createHash('sha256').update(readFileSync(new URL(name,import.meta.url))).digest('hex');
+const now=()=>new Date().toISOString();
+const file=process.argv[2]??'development-observations.sqlite';
+if(existsSync(file))throw Error('Choose a new file for a fresh independent run; existing observation ledger is not overwritten.');
+const log=new ObservationLog(file);
+const host={conversationId:'local-fixture',topicId:'recall',sameTopic:true,previous:{conversationId:'local-fixture',topicId:'recall',eligible:true,input:'Contextual analogical prospective recall memory'}};
+const prompt='Could we revisit that?',b=before(prompt,host),a=after(prompt,host);
+if(b.terms.join(',')!=='revisit'||!a.terms.includes('contextual'))throw Error('Documented follow-up failure not reproduced; do not record it as observed.');
+const inc={scope:'owned-recall-v0-3-prototype',limitation_key:'generic-followup-anchor',incident_id:'development-probe-revisit-20270101',discovery_origin:'self_noticed',observer_declared:'Dot development harness',observed_utc:now(),expected:'A generic action in an explicitly same-topic follow-up should inherit the authorized prior subject, not become a new topic.',observed:JSON.stringify(b),source_refs:[{type:'runtime_test',id:'revisit-initial',artifact_sha256:sha('./recall-initial.mjs')}]};
+log.append({...inc,record_id:'revisit-initial-incident',kind:'incident',notes:'Independently added probe after collaborator reported different testing/implementing cases. One observed limitation in this implementation; recurrence not established.'});
+log.append({...inc,record_id:'revisit-fixed-outcome',kind:'outcome',observed_utc:now(),observed:JSON.stringify(a),source_refs:[{type:'runtime_test',id:'revisit-final',artifact_sha256:sha('./recall.mjs')}],attempted_change:'Recognize explicit follow-up action inflections, remove generic anchors and require host-confirmed continuity.',outcome:'Same probe now selects prior subject; unrelated charger and cross-topic controls are separate tests.'});
+const charger=after('Can we fix my charger?',host);
+log.append({...inc,record_id:'revisit-charger-counterexample',kind:'counterexample',observed_utc:now(),observed:JSON.stringify(charger),source_refs:[{type:'runtime_test',id:'charger-control',artifact_sha256:sha('./recall.mjs')}],notes:'Explicit new subject must not be inherited.'});
+let err;
+try{const unusable=new InitialLedger(':memory:');unusable.close()}catch(e){err=e.message}
+if(!err||!err.includes('no such column'))throw Error('Documented initialization failure not reproduced; do not record it as observed.');
+const init={scope:'owned-observation-ledger-prototype',limitation_key:'sqlite-literal-compatibility',incident_id:'development-sqlite-init-20270101',discovery_origin:'test_detected',observer_declared:'Dot development harness',observed_utc:now(),expected:'Append-only store initializes on the actual local Node SQLite runtime.',observed:err,source_refs:[{type:'runtime_test',id:'ledger-initial',artifact_sha256:sha('./self-observation-initial.mjs')}]};
+log.append({...init,record_id:'ledger-init-incident',kind:'incident'});
+log.append({...init,record_id:'ledger-init-fixed-outcome',kind:'outcome',observed_utc:now(),observed:'Final ObservationLog opened and appends succeeded in this exact run.',source_refs:[{type:'runtime_test',id:'ledger-final',artifact_sha256:sha('./self-observation.mjs')}],attempted_change:'Use SQLite single-quoted literal in the partial unique index, enforce duplicate-incident replacement guard and recursive triggers.',outcome:'Actual store initialized; separate tests verified direct UPDATE, DELETE and replacement fail.'});
+const result={scope:'Actual development probe replay, not claims about an assistant’s private thinking. Author and discovery origin are declared.',traces:[log.history(inc.scope,inc.limitation_key),log.history(init.scope,init.limitation_key)],summaries:[log.summary(inc.scope,inc.limitation_key),log.summary(init.scope,init.limitation_key)],chain:log.verify()};log.close();console.log(JSON.stringify(result,null,2));
