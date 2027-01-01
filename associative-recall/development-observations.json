@@ -1,0 +1,165 @@
+{
+  "scope": "Actual development probe replay, not claims about an assistant’s private thinking. Author and discovery origin are declared.",
+  "traces": [
+    [
+      {
+        "recorded_utc": "2027-01-01T17:38:23.826Z",
+        "detail": {
+          "scope": "owned-recall-v0-3-prototype",
+          "limitation_key": "generic-followup-anchor",
+          "incident_id": "development-probe-revisit-20270101",
+          "discovery_origin": "self_noticed",
+          "observer_declared": "Dot development harness",
+          "observed_utc": "2027-01-01T17:38:23.824Z",
+          "expected": "A generic action in an explicitly same-topic follow-up should inherit the authorized prior subject, not become a new topic.",
+          "observed": "{\"terms\":[\"revisit\"],\"basis\":\"current_input\"}",
+          "source_refs": [
+            {
+              "type": "runtime_test",
+              "id": "revisit-initial",
+              "artifact_sha256": "2970ece0a90c3971fec86ba5956897c0e387f865c90b79e036ca9a4457347112"
+            }
+          ],
+          "record_id": "revisit-initial-incident",
+          "kind": "incident",
+          "notes": "Independently added probe after collaborator reported different testing/implementing cases. One observed limitation in this implementation; recurrence not established.",
+          "classification": "author-declared observation; not hidden reasoning or independently authenticated identity"
+        },
+        "prev_sha256": null,
+        "sha256": "a872b2e740e31ca5f6a7df157f807382de1b485a0d2d0cbc71d00c3fab9b2e8d"
+      },
+      {
+        "recorded_utc": "2027-01-01T17:38:23.835Z",
+        "detail": {
+          "scope": "owned-recall-v0-3-prototype",
+          "limitation_key": "generic-followup-anchor",
+          "incident_id": "development-probe-revisit-20270101",
+          "discovery_origin": "self_noticed",
+          "observer_declared": "Dot development harness",
+          "observed_utc": "2027-01-01T17:38:23.834Z",
+          "expected": "A generic action in an explicitly same-topic follow-up should inherit the authorized prior subject, not become a new topic.",
+          "observed": "{\"terms\":[\"contextual\",\"analogical\",\"prospective\",\"recall\",\"memory\"],\"basis\":\"host_confirmed_same_topic_followup\",\"groups\":[{\"basis\":\"host_confirmed_same_topic_followup\",\"terms\":[\"contextual\",\"analogical\",\"prospective\",\"recall\",\"memory\"]}]}",
+          "source_refs": [
+            {
+              "type": "runtime_test",
+              "id": "revisit-final",
+              "artifact_sha256": "6bff41867bc7cc7e4ad62136a6db72d7cb530190838bc3499780f84c25d1f21d"
+            }
+          ],
+          "record_id": "revisit-fixed-outcome",
+          "kind": "outcome",
+          "attempted_change": "Recognize explicit follow-up action inflections, remove generic anchors and require host-confirmed continuity.",
+          "outcome": "Same probe now selects prior subject; unrelated charger and cross-topic controls are separate tests.",
+          "classification": "author-declared observation; not hidden reasoning or independently authenticated identity"
+        },
+        "prev_sha256": "a872b2e740e31ca5f6a7df157f807382de1b485a0d2d0cbc71d00c3fab9b2e8d",
+        "sha256": "df6814b93a372736e7cef03f2f783c2f6134d83acf5a0baa1ccd8464e95c6afe"
+      },
+      {
+        "recorded_utc": "2027-01-01T17:38:23.845Z",
+        "detail": {
+          "scope": "owned-recall-v0-3-prototype",
+          "limitation_key": "generic-followup-anchor",
+          "incident_id": "development-probe-revisit-20270101",
+          "discovery_origin": "self_noticed",
+          "observer_declared": "Dot development harness",
+          "observed_utc": "2027-01-01T17:38:23.844Z",
+          "expected": "A generic action in an explicitly same-topic follow-up should inherit the authorized prior subject, not become a new topic.",
+          "observed": "{\"terms\":[\"charger\"],\"basis\":\"current_input\",\"groups\":[{\"basis\":\"current_input\",\"terms\":[\"charger\"]}]}",
+          "source_refs": [
+            {
+              "type": "runtime_test",
+              "id": "charger-control",
+              "artifact_sha256": "6bff41867bc7cc7e4ad62136a6db72d7cb530190838bc3499780f84c25d1f21d"
+            }
+          ],
+          "record_id": "revisit-charger-counterexample",
+          "kind": "counterexample",
+          "notes": "Explicit new subject must not be inherited.",
+          "classification": "author-declared observation; not hidden reasoning or independently authenticated identity"
+        },
+        "prev_sha256": "df6814b93a372736e7cef03f2f783c2f6134d83acf5a0baa1ccd8464e95c6afe",
+        "sha256": "255da08fb2f83f4b7fa95c6d29431cd7f36de4d09158169205085f90353ef756"
+      }
+    ],
+    [
+      {
+        "recorded_utc": "2027-01-01T17:38:23.864Z",
+        "detail": {
+          "scope": "owned-observation-ledger-prototype",
+          "limitation_key": "sqlite-literal-compatibility",
+          "incident_id": "development-sqlite-init-20270101",
+          "discovery_origin": "test_detected",
+          "observer_declared": "Dot development harness",
+          "observed_utc": "2027-01-01T17:38:23.860Z",
+          "expected": "Append-only store initializes on the actual local Node SQLite runtime.",
+          "observed": "no such column: \"incident\" - should this be a string literal in single-quotes?",
+          "source_refs": [
+            {
+              "type": "runtime_test",
+              "id": "ledger-initial",
+              "artifact_sha256": "1b4a09a4d50ac46a140688b1c9831eee0f749978153adf880bd3fe5cabcf14eb"
+            }
+          ],
+          "record_id": "ledger-init-incident",
+          "kind": "incident",
+          "classification": "author-declared observation; not hidden reasoning or independently authenticated identity"
+        },
+        "prev_sha256": "255da08fb2f83f4b7fa95c6d29431cd7f36de4d09158169205085f90353ef756",
+        "sha256": "cb89046c97a340a8e2736c26448acf6d35790532968600289d23721a2f00e481"
+      },
+      {
+        "recorded_utc": "2027-01-01T17:38:23.883Z",
+        "detail": {
+          "scope": "owned-observation-ledger-prototype",
+          "limitation_key": "sqlite-literal-compatibility",
+          "incident_id": "development-sqlite-init-20270101",
+          "discovery_origin": "test_detected",
+          "observer_declared": "Dot development harness",
+          "observed_utc": "2027-01-01T17:38:23.881Z",
+          "expected": "Append-only store initializes on the actual local Node SQLite runtime.",
+          "observed": "Final ObservationLog opened and appends succeeded in this exact run.",
+          "source_refs": [
+            {
+              "type": "runtime_test",
+              "id": "ledger-final",
+              "artifact_sha256": "fa1620ae1d9d88eacf249c4ccdd5c548900be907e782b5db6f3e1fa13da3db16"
+            }
+          ],
+          "record_id": "ledger-init-fixed-outcome",
+          "kind": "outcome",
+          "attempted_change": "Use SQLite single-quoted literal in the partial unique index, enforce duplicate-incident replacement guard and recursive triggers.",
+          "outcome": "Actual store initialized; separate tests verified direct UPDATE, DELETE and replacement fail.",
+          "classification": "author-declared observation; not hidden reasoning or independently authenticated identity"
+        },
+        "prev_sha256": "cb89046c97a340a8e2736c26448acf6d35790532968600289d23721a2f00e481",
+        "sha256": "6df42989809e02082cb038fe638f73f20db5a55cb60515d389574c7c8982ab4a"
+      }
+    ]
+  ],
+  "summaries": [
+    {
+      "scope": "owned-recall-v0-3-prototype",
+      "limitation_key": "generic-followup-anchor",
+      "distinct_observed_incidents": 1,
+      "followups": 1,
+      "counterexamples": 1,
+      "claim": "one recorded incident; recurrence not established",
+      "recurrence_established": false
+    },
+    {
+      "scope": "owned-observation-ledger-prototype",
+      "limitation_key": "sqlite-literal-compatibility",
+      "distinct_observed_incidents": 1,
+      "followups": 1,
+      "counterexamples": 0,
+      "claim": "one recorded incident; recurrence not established",
+      "recurrence_established": false
+    }
+  ],
+  "chain": {
+    "ok": true,
+    "rows": 5,
+    "head_sha256": "6df42989809e02082cb038fe638f73f20db5a55cb60515d389574c7c8982ab4a"
+  }
+}
