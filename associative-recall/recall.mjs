@@ -1,4 +1,5 @@
 // TRACE three-mode recall, owned-runtime prototype. No network dependency.
+import {rotateTies} from './rotation.mjs';
 const policy="trace-associative-turn-v0.3";
 const STOP=new Set("about again also always could different first from have help here into just like make might more most much really should something that their them then there these they thing think this those through today under until want was were what when where which while who will with would your yours yourself ourselves actually already anything appreciate better build can change continue currently eventually examine fix further given hope hoping identify improve improvements thanks thank neither now please propose recognizes regular regularly right same see still supporting test testing tested try trying implement implementing implemented implementation compare comparing compared revisit revisiting revisited fixing fixed changing changed building built continuing continued idea another round immensely support works work yes you we our use using".split(" "));
 const ACTIVE=new Set(["open","partial","waiting","reopened","reframed"]);
@@ -55,7 +56,7 @@ function questionCue(state,incoming,reason){
  const original=state.original?.note;
  return {question_id:state.id,state_rev:state.rev,question_status:state.question_status,formulation:clip(state.formulation,500),original_note:original,original_author_declared:state.original?.note_author_declared??null,state_author_declared:state.author_declared??null,state_source:clip(state.source,500),blockers:(state.obstacles??[]).map(x=>({code:x.code,explanation:clip(x.explanation,300),proposed_cue_type:x.proposed_cue_type})),reconsider_when:(state.reconsider_when??[]).map(x=>clip(x,300)),incoming,reason,advisory:true};
 }
-async function associativeTurn({input,host={},incoming=null,catalog={}},receive,api){
+async function runTurn({input,host={},incoming=null,catalog={}},receive,api,history){
  if(typeof input!=="string"||typeof receive!=="function"||typeof api!=="function")throw TypeError("input, receive callback and Bridge adapter required");
  const events=[],failures=[],contextual=[],analogical=[],prospective=[],cache=new Map();
  const allowed=host.allowRecall===true&&host.recipientAuthorized===true&&!explicitNoRecall(input)&&input.length<=12000;
@@ -94,7 +95,8 @@ async function associativeTurn({input,host={},incoming=null,catalog={}},receive,
    const hits=(d?.hits??[]).filter(h=>h.kind==="note"&&isRef(h)).slice(0,100);
    for(const h of hits){const k=key(h),s=scores.get(k)??{id:h.id,rev:h.rev,score:0,terms:[]};if(!s.terms.includes(t)){s.score+=1/Math.sqrt(Math.max(1,hits.length))+(h.id.split(/[-_]/).includes(t)?0.6:0);s.terms.push(t)}scores.set(k,s)}
   }
-  const ranked=[...scores.values()].sort((a,b)=>b.terms.length-a.terms.length||b.score-a.score||a.id.localeCompare(b.id)||b.rev-a.rev);
+  const baseline=[...scores.values()].sort((a,b)=>b.terms.length-a.terms.length||b.score-a.score||a.id.localeCompare(b.id)||b.rev-a.rev);
+  const ranked=rotateTies(baseline,history);
   const intentFirst=selection.groups.map(g=>ranked.find(h=>g.terms.some(t=>h.terms.includes(t)))).filter(Boolean);
   const ordered=[...new Map([...intentFirst,...ranked].map(h=>[key(h),h])).values()];
   const directRecords=[];
@@ -156,7 +158,37 @@ async function associativeTurn({input,host={},incoming=null,catalog={}},receive,
  const prompt=JSON.stringify(supplied);
  let recipient_result=null,callback_status="attempted";
  try{recipient_result=await receive(prompt);callback_status="returned"}catch(e){callback_status="failed";failures.push({name:"receive",error:clip(String(e.message??e),180)})}
- return {policy,selection,events,failures,supplied,prompt,callback_status,recipient_result,scope:"Owned-runtime pre-turn helper only. Callback invocation and actual prompt are observable; no proof native Aster received or used a cue, no native injection, no model weight updates."};
+ return {policy:history ? "trace-rotate-v0.4" : policy,selection,events,failures,supplied,prompt,callback_status,recipient_result,scope:"Owned-runtime pre-turn helper only. Callback invocation and actual prompt are observable; no proof native Aster received or used a cue, no native injection, no model weight updates."};
 }
 
 export {associativeTurn,selectTerms,structuralMatch,explicitNoRecall};
+
+function associativeTurn(turn, receive, api) {
+  return runTurn(turn, receive, api, null);
+}
+
+// One instance per authorized recipient. No note bodies or search text retained.
+export function createRotatingTurn({recipientId,conversationId,topicId}) {
+  const scope={recipientId,conversationId,topicId};
+  if(!Object.values(scope).every(x=>boundedText(x,200)&&x.trim())) throw TypeError('Missing scope');
+  const recent=new Map();
+  let busy=false;
+  return async (turn, receive, api) => {
+    if(!Object.entries(scope).every(([k,v])=>turn.host?.[k]===v)) throw Error('Scope mismatch');
+    if(busy) throw Error('Serialize turns per scope');
+    busy=true;
+    try {
+      const result=await runTurn(turn,receive,api,recent);
+      if(result.callback_status==='returned') {
+        for(const cue of result.supplied.contextual) {
+          recent.delete(key(cue));
+          recent.set(key(cue),0);
+        }
+        while(recent.size>32) recent.delete(recent.keys().next().value);
+        let order=0;
+        for(const ref of recent.keys()) recent.set(ref,order++);
+      }
+      return result;
+    } finally { busy=false; }
+  };
+}
