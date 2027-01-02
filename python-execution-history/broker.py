@@ -26,6 +26,17 @@ def connect(path):
     for op in ("UPDATE","DELETE"):
         db.execute(f"CREATE TRIGGER IF NOT EXISTS actors_{op} BEFORE {op} ON actors BEGIN SELECT RAISE(ABORT,'append-only'); END")
     db.execute("CREATE TRIGGER IF NOT EXISTS actors_once BEFORE INSERT ON actors WHEN EXISTS(SELECT 1 FROM actors WHERE session=NEW.session) BEGIN SELECT RAISE(ABORT,'duplicate actor'); END")
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS routing(
+        session TEXT PRIMARY KEY REFERENCES sessions(id), metadata TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS routing_once BEFORE INSERT ON routing
+        WHEN EXISTS(SELECT 1 FROM routing WHERE session=NEW.session)
+        BEGIN SELECT RAISE(ABORT,'duplicate routing'); END;
+    CREATE TRIGGER IF NOT EXISTS routing_no_update BEFORE UPDATE ON routing
+        BEGIN SELECT RAISE(ABORT,'append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS routing_no_delete BEFORE DELETE ON routing
+        BEGIN SELECT RAISE(ABORT,'append-only'); END;
+    """)
     return db
 RECORDER_RUN = str(uuid.uuid4())
 
@@ -37,12 +48,14 @@ def attribution(db, sid):
     ).fetchone()
     if row is None:
         raise ValueError("Unknown session")
+    route = db.execute("SELECT metadata FROM routing WHERE session=?", (sid,)).fetchone()
     owner, actor, basis = row
     if not actor.strip() or not basis.strip():
         raise ValueError("Missing actor or identity basis")
     return {
         "principal": owner,
         "actor": actor,
+        "routing": json.loads(route[0]) if route else None,
         "basis": basis,
         "session": sid,
         "recorder": "TRACE 008 Python broker",
@@ -50,7 +63,20 @@ def attribution(db, sid):
         "assurance": "host-assigned",
     }
 
-def new_session(db, principal, basis, *, actor):
+def new_session(db, principal, basis, *, actor, reported_agent=None,
+                reported_conversation=None, observed_conversation=None, source=None):
+    """Host-only entry point. Never derive observed fields from request JSON."""
+    if (observed_conversation is None) != (source is None):
+        raise ValueError("Observation and source must be supplied together")
+    for value in (reported_agent, reported_conversation, observed_conversation, source):
+        if value is not None and (not isinstance(value, str) or not value.strip()
+                                  or len(value) > 256 or not value.isprintable()):
+            raise ValueError("Invalid routing metadata")
+    routing = {
+        "reported": {"agent": reported_agent, "conversation": reported_conversation},
+        "observed": {"conversation": observed_conversation, "source": source},
+        "purpose": "correlation-only",
+    }
     for label in (principal, basis, actor):
         if not isinstance(label, str) or not label.strip():
             raise ValueError("Missing session identity")
@@ -60,6 +86,7 @@ def new_session(db, principal, basis, *, actor):
         db.execute("INSERT INTO sessions VALUES(?,?,?,?)",
                    (sid, principal, utc(), basis))
         db.execute("INSERT INTO actors VALUES(?,?)", (sid, actor))
+        db.execute("INSERT INTO routing VALUES(?,?)", (sid, js(routing)))
         db.commit()
     except BaseException:
         db.rollback()
