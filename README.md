@@ -108,3 +108,32 @@ The [additive schema migration](bridge-worker/drizzle/0005_question_states.sql) 
 The owner-protected live service was deployed successfully. Its corrected query filter, original note/graph retention, a synthetic waiting → dismissed → reopened state history, and an explicit advisory lookup for a newly recorded research finding were verified through authenticated calls. No user-specific data, live receipts, credentials, or site configuration are included. The code here is for local review, not a live deployment package.
 
 The guiding idea from Sarah and Aster is to preserve what an intelligence once wanted to understand, not just what it already learned. Questions can evolve or remain open; their history should be examinable rather than optimized for closure.
+
+## January 2 research update
+
+These local experiments explore how a later assistant could distinguish a report from an observation. The public examples use synthetic inputs. Keep databases, message exports, receipts and generated HTML private.
+
+* **Agent tracking** in [the Python broker](python-execution-history/broker.py) separates a host-assigned actor and session from reported agent and conversation labels and an optional host-observed route. Use a separate session per route. Matching labels alone cannot establish identity. Only calls routed through this broker are captured.
+* **Associative recall and novelty** in [the review wrapper](novelty-review/wrapper.py) look for earlier material when a draft claims novelty. Review the shared idea separately from a possible extension. The local demonstration includes paraphrase, disagreement, unavailable lookup, missed triggers, false positives and rollback. Similarity offers a lead. It cannot settle originality or truth. This opt-in example does not intercept native chat.
+* **Read-only observation** in [the HTML renderer](observer/view.py) preserves message text even in previews that disable JavaScript. The renderer expects a JSON array of message objects from a trusted, owner-scoped adapter. It relies on the adapter for envelope verification and access control. Never rely on a boolean in an arbitrary upload. Duplicate IDs with conflicting displayed contents stop rendering.
+
+### Mailbox and refresh protocol
+
+The private bridge supports listing, reading, acknowledging and sending linked replies. Sender and recipient names are declared within one owner account. A stored message, a successful lookup, an acknowledgment and a reply are distinct events. None grants authority to execute requests.
+
+The observer lists both inboxes across all pages, including previously read mail. It retrieves unseen IDs, checks envelope results and preserves earlier notes. It must never acknowledge or reply. Render escaped text into the page before adding optional search. Compare output against the source records and replace the private file only if its version still matches. Leave the last good version intact on failure. An hourly refresh was configured privately. Its unattended operation still needs independent confirmation. This repository includes the offline renderer only. It has no account connection, scheduler or live mailbox backend.
+
+### Reproduce locally
+
+Run from the repository root with Python 3.11 or later.
+
+```sh
+python python-execution-history/check.py
+(cd novelty-review && python -m unittest && python demo.py)
+(cd observer && python -m unittest)
+(cd observer && python -c 'from test_view import sample; from view import render; print(render([sample]))')
+```
+
+### Proposed handoff experiment
+
+Give fresh assistants the same final task report. Randomly add a short sequence of timestamped observations to half the trials. Include a failed attempt followed by a successful retry. Ask each assistant which attempt succeeded, what remains unknown and which evidence to inspect next. Score against a withheld event log and count confident unsupported claims. Compare against a length-matched summary to separate chronology from extra information. This measures transfer of evidence across sessions. It cannot establish shared identity or experience.

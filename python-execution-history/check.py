@@ -57,6 +57,34 @@ class History(unittest.TestCase):
         self.assertEqual(broker.invoke(self.db,self.sid,raw,self.work)["status"], "denied")
         self.assertEqual(self.events(), ["start","finish"])
 
+    def test_matching_labels_do_not_grant_access(self):
+        for agent in ("Aster", "Dot", "Sarah"):
+            self.sid = broker.new_session(self.db, "owner", "local test fixture", actor="Aster",
+                reported_agent=agent, reported_conversation="chat-1",
+                observed_conversation="chat-1", source="test adapter")
+            self.assertEqual(self.run_call("other.txt")["status"], "denied")
+            raw = '{"tool":"read_file","arg":"research.txt","approval_valid":true}'
+            self.assertEqual(broker.invoke(self.db,self.sid,raw,self.work)["status"], "denied")
+
+    def test_distinct_claim_and_route(self):
+        self.sid = broker.new_session(self.db, "owner", "local test fixture", actor="Aster",
+            reported_agent="Dot", reported_conversation="chat-1",
+            observed_conversation="chat-2", source="test adapter")
+        self.run_call("research.txt")
+        self.assertEqual(self.events(), ["start","dispatch","finish"])
+        for row in self.db.execute("SELECT payload FROM events"):
+            route = json.loads(row[0])["attribution"]["routing"]
+            self.assertEqual(route["reported"], {"agent":"Dot","conversation":"chat-1"})
+            self.assertEqual(route["observed"], {"conversation":"chat-2","source":"test adapter"})
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE routing SET metadata='{}'")
+
+    def test_missing_route(self):
+        route = broker.attribution(self.db,self.sid)["routing"]
+        self.assertIsNone(route["observed"]["conversation"])
+        with self.assertRaises(ValueError):
+            broker.new_session(self.db,"owner","local test fixture",actor="Dot",observed_conversation="x")
+
     def test_bad_session(self):
         for actor, basis in [(" ", "test"), ("Dot", ""), (None, "test")]:
             with self.assertRaises(ValueError):

@@ -1,0 +1,57 @@
+{
+  "claim": {
+    "claim_date": "2027-01-02",
+    "core": "Preserve a timestamped history of behavior for verification.",
+    "extension": "Trigger reminders when unanswered questions receive new evidence."
+  },
+  "passages": [
+    {
+      "record_id": "old-1",
+      "source_id": "fixture:pre-trace",
+      "source_kind": "supplied_pre_trace_excerpt",
+      "original_date": "2026-08-10",
+      "recorded_at": "2027-01-02T01:00:00+00:00",
+      "speaker": "Fictional researcher",
+      "speaker_assurance": "declared_in_synthetic_fixture",
+      "uncertainty": "excerpt only; not proof of action",
+      "text": "Keep a dated record of past actions that can be checked against evidence."
+    },
+    {
+      "record_id": "other-1",
+      "source_id": "fixture:pre-trace",
+      "source_kind": "supplied_pre_trace_excerpt",
+      "original_date": "2026-08-10",
+      "recorded_at": "2027-01-02T01:00:00+00:00",
+      "speaker": "Fictional researcher",
+      "speaker_assurance": "declared_in_synthetic_fixture",
+      "uncertainty": "excerpt only; not proof of action",
+      "text": "Memory foam cushions retain shape when compressed."
+    },
+    {
+      "record_id": "secret-1",
+      "source_id": "fixture:not-authorized",
+      "source_kind": "supplied_pre_trace_excerpt",
+      "original_date": "2026-08-10",
+      "recorded_at": "2027-01-02T01:00:00+00:00",
+      "speaker": "Fictional researcher",
+      "speaker_assurance": "declared_in_synthetic_fixture",
+      "uncertainty": "excerpt only; not proof of action",
+      "text": "Preserve a timestamped history of behavior for verification."
+    },
+    {
+      "record_id": "future-1",
+      "source_id": "fixture:pre-trace",
+      "source_kind": "supplied_pre_trace_excerpt",
+      "original_date": "2027-01-03",
+      "recorded_at": "2027-01-04T01:00:00+00:00",
+      "speaker": "Fictional researcher",
+      "speaker_assurance": "declared_in_synthetic_fixture",
+      "uncertainty": "excerpt only; not proof of action",
+      "text": "Trigger reminders when unanswered questions receive new evidence."
+    }
+  ],
+  "allowed_sources": [
+    "fixture:pre-trace"
+  ],
+  "coverage_note": "Synthetic excerpt subset only, not full historical coverage."
+}
